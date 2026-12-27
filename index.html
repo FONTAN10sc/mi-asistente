@@ -168,7 +168,7 @@ button:active:not(:disabled){transform:scale(.96)}
 /* ---------- utilidades ---------- */
 const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
 const KEY='mi-asistente-proto-v2';
-const VER='2.6.1';
+const VER='2.6.2';
 const pad=n=>String(n).padStart(2,'0');
 const ymd=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
 const pd=s=>{const [y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d)};
@@ -233,7 +233,7 @@ const MOD={inicio:['#2E2A6E','#E9E7FF'],finanzas:['#0F7A4B','#DDF5E9'],agenda:['
 
 /* ---------- datos ---------- */
 function base(){return{nombre:'',tasa:243,tasaFecha:null,meta:85,cuentas:[{id:uid(),nombre:'Efectivo',tipo:'efectivo',moneda:'USD',inicial:0},{id:uid(),nombre:'Banco',tipo:'banco',moneda:'Bs',inicial:0}],
- movs:[],fijos:[],presus:{},agenda:[],habitos:[],logs:{},objetivos:[],prefs:{pin:true,bio:true,nAg:true,nHab:true,nInf:true,bkLocal:true,bkDrive:false},ejemplo:false}}
+ movs:[],fijos:[],presus:{},agenda:[],habitos:[],logs:{},veces:{},objetivos:[],prefs:{pin:true,bio:true,nAg:true,nHab:true,nInf:true,bkLocal:true,bkDrive:false},ejemplo:false}}
 function sample(){const t=today(),s=base();s.ejemplo=true;s.tasaFecha=t;
  const ef={id:uid(),nombre:'Efectivo',tipo:'efectivo',moneda:'USD',inicial:120},bk={id:uid(),nombre:'Banco Venezuela',tipo:'banco',moneda:'Bs',inicial:60000},bi={id:uid(),nombre:'Binance',tipo:'digital',moneda:'USD',inicial:150};
  s.cuentas=[ef,bk,bi];
@@ -334,6 +334,12 @@ const frecTxt=f=>f.frec==='semanal'?'Cada '+DOWL[+f.dia]:f.frec==='quincenal'?'D
 // hábitos
 const sched=(h,s)=>h.dias.includes(pd(s).getDay())&&s>=(h.desde||'2000');
 const mark=(h,s)=>(S.logs[s]||{})[h.id];
+/* hábitos que se repiten en el día: cada X minutos, desde h.hora hasta h.hasta */
+const aMin=t=>{const [a,b]=t.split(':').map(Number);return a*60+b},deMin=m=>pad(Math.floor(m/60))+':'+pad(m%60);
+const horas=h=>{const o=[],c=+h.cada||0;if(!c||!h.hasta)return[h.hora];for(let m=aMin(h.hora);m<=aMin(h.hasta);m+=c)o.push(deMin(m));return o};
+const CADA={0:'Una vez',30:'Cada 30 min',60:'Cada hora',120:'Cada 2 horas',180:'Cada 3 horas'};
+const horaTxt=h=>+h.cada?`${CADA[h.cada]} · ${h12(h.hora)} a ${h12(h.hasta)}`:h12(h.hora);
+const nVeces=(h,s)=>((S.veces||{})[s]||{})[h.id]||0;
 function rng(from,to){const out=[];for(let s=from;s<=to;s=addD(s,1))out.push(s);return out}
 function stats(from,to){let ok=0,n=0;const t=today();for(const s of rng(from,to)){for(const h of S.habitos){if(!sched(h,s))continue;const m=mark(h,s);if(s===t&&!m)continue;n++;if(m&&m.ok)ok++}}return{ok,n,pct:n?Math.round(ok/n*100):null}}
 function dayStat(s){const hs=S.habitos.filter(h=>sched(h,s));if(!hs.length)return null;let ok=0,mk=0;hs.forEach(h=>{const m=mark(h,s);if(m){mk++;if(m.ok)ok++}});return{ok,n:hs.length,mk,pct:Math.round(ok/hs.length*100)}}
@@ -471,15 +477,15 @@ function vHabitos(){const t=today(),d=UI.habDay;
   if(!hs.length)h+=`<section class="card"><div class="empty"><b>Sin hábitos programados</b>Este día no tiene hábitos en tu rutina.</div></section>`;
   for(const x of hs){const m=mark(x,d),r=racha(x);
    const st=m?(m.ok?['#18A167','check','#fff']:['#DC2626','x','#fff']):['#fff','',''];
-   h+=`<section class="card hab" style="${!m&&d===t?'box-shadow:0 0 0 2px #FDBA74,0 6px 20px rgba(27,29,43,.05)':''}"><button class="hd" data-act="editHab" data-v="${x.id}"><span class="dot" style="background:${st[0]};color:${st[2]};${m?'':'border:2.5px solid #FDBA74'}">${m?I(st[1],20,2.8):''}</span><span class="tx"><b style="font-size:16px">${esc(x.nombre)}</b><small class="sub">${h12(x.hora)}${r?` · racha ${r} día${r>1?'s':''}`:''}</small></span><span class="chev">${I('chev',18)}</span></button>
+   h+=`<section class="card hab" style="${!m&&d===t?'box-shadow:0 0 0 2px #FDBA74,0 6px 20px rgba(27,29,43,.05)':''}"><button class="hd" data-act="editHab" data-v="${x.id}"><span class="dot" style="background:${st[0]};color:${st[2]};${m?'':'border:2.5px solid #FDBA74'}">${m?I(st[1],20,2.8):''}</span><span class="tx"><b style="font-size:16px">${esc(x.nombre)}</b><small class="sub">${horaTxt(x)}${r?` · racha ${r} día${r>1?'s':''}`:''}</small></span><span class="chev">${I('chev',18)}</span></button>
    ${m?`<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;border-radius:12px;padding:8px 12px;background:${m.ok?'#E7F6EE':'#FDECEC'}"><span style="font-weight:700;font-size:13.5px;color:${m.ok?'#0F7A4B':'#B42318'}">${m.ok?'Cumplido':'No cumplido'+(m.motivo?' · '+esc(m.motivo):'')}</span><button class="lk" style="min-height:34px;color:#4A4E66" data-act="habUnmark" data-v="${x.id}">Cambiar</button></div>`
-   :`<div class="mk"><button class="btn pri" style="--c:#0F7A4B" data-act="habOk" data-v="${x.id}">${I('check',18,2.6)} Cumplido</button><button class="btn line" data-act="habNo" data-v="${x.id}">No cumplido</button></div>`}</section>`}
+   :`${+x.cada?`<div style="display:flex;flex-direction:column;gap:8px"><div style="display:flex;justify-content:space-between;font-size:13.5px"><b>Veces hechas</b><span class="num">${nVeces(x,d)} de ${horas(x).length}</span></div>${bar(nVeces(x,d)/horas(x).length*100,'#F97316')}<button class="btn pri w" data-act="habVez" data-v="${x.id}" data-d="${d}">${I('plus',18,2.4)} Lo hice una vez</button></div><small class="sub">Al cerrar el día, marca:</small>`:''}<div class="mk"><button class="btn pri" style="--c:#0F7A4B" data-act="habOk" data-v="${x.id}">${I('check',18,2.6)} Cumplido</button><button class="btn line" data-act="habNo" data-v="${x.id}">No cumplido</button></div>`}</section>`}
   const f=fallos(addD(t,-14),addD(t,-1))[0];
   if(f&&f.f>=2)h+=`<section class="card" style="background:#FFF4EC"><p class="cap" style="color:#C2410C">Hábito que más fallas</p><p style="margin:6px 0 0"><b>${esc(f.h.nombre)}</b>: ${f.f} veces en las últimas 2 semanas${f.motivo?`. Motivo más común: <b>${esc(f.motivo.toLowerCase())}</b>`:''}.</p></section>`}
  else{const from=addD(t,-29);
   h+=`<section class="card">${S.habitos.map(x=>{const s=(()=>{let ok=0,n=0;for(const q of rng(from,t)){if(!sched(x,q))continue;const m=mark(x,q);if(q===t&&!m)continue;n++;if(m&&m.ok)ok++}return n?Math.round(ok/n*100):null})();
    const dias=x.dias.length===7?'Todos los días':x.dias.join()==='1,2,3,4,5'?'Lunes a viernes':x.dias.join()==='0,6'?'Fines de semana':[1,2,3,4,5,6,0].filter(q=>x.dias.includes(q)).map(q=>DOW[q]).join(', ');
-   return`<button class="it" style="flex-wrap:wrap" data-act="editHab" data-v="${x.id}">${icon('habit','#EA580C',38)}<span class="tx"><b>${esc(x.nombre)}</b><small>${h12(x.hora)} · ${dias}</small></span><span class="rt"><b>${s===null?'—':s+' %'}</b><small>30 días</small></span><span style="flex-basis:100%">${bar(s||0,s>=S.meta?'#18A167':'#F97316')}</span></button>`}).join('')}</section><p class="sub" style="text-align:center">Toca un hábito para cambiar su hora, sus días o borrarlo</p>`}
+   return`<button class="it" style="flex-wrap:wrap" data-act="editHab" data-v="${x.id}">${icon('habit','#EA580C',38)}<span class="tx"><b>${esc(x.nombre)}</b><small>${horaTxt(x)} · ${dias}</small></span><span class="rt"><b>${s===null?'—':s+' %'}</b><small>30 días</small></span><span style="flex-basis:100%">${bar(s||0,s>=S.meta?'#18A167':'#F97316')}</span></button>`}).join('')}</section><p class="sub" style="text-align:center">Toca un hábito para cambiar su hora, sus días o borrarlo</p>`}
  return h}
 
 function vEvolucion(){const t=today(),N=UI.evo==='semana'?7:30,from=addD(t,-(N-1)),days=rng(from,t),st=stats(from,t),prev=stats(addD(from,-N),addD(from,-1));
@@ -618,11 +624,12 @@ const FD={
    if(a.repite==='no'){a.fecha=d.fecha;a.hora=d.hora}else{a.saltos=a.saltos||{};a.saltos[d.from]=true;S.agenda.push({...a,id:uid(),fecha:d.fecha,hora:d.hora,repite:'no',hechos:{},saltos:{}})}
    UI.agDay=d.fecha;const dd=pd(today()),w=(dd.getDay()+6)%7;UI.agWeek=Math.floor(diffD(addD(today(),-w),d.fecha)/7);return 'Movido a '+rel(d.fecha).toLowerCase()+' · '+h12(d.hora)}},
  hab:{focus:1,title:d=>d.id?'Editar hábito':'Nuevo hábito',hint:d=>d.id?'':'Cada día que toque, confirmarás si lo cumpliste.',
-  body:d=>fl('Hábito',inp('nombre',d.nombre,'placeholder="Ej.: Estudiar 1 hora" maxlength="40"'))+fl('Hora',inp('hora',d.hora,'type="time" style="max-width:180px"'))
+  body:d=>fl('Hábito',inp('nombre',d.nombre,'placeholder="Ej.: Estudiar 1 hora" maxlength="40"'))+fl('¿Cuántas veces al día?',chips('cada',[0,30,60,120,180].map(k=>[k,CADA[k]]),d.cada||0))
+   +(+d.cada?`<div class="row2">${fl('Desde',inp('hora',d.hora,'type="time"'))}${fl('Hasta',inp('hasta',d.hasta,'type="time"'))}</div>`:fl('Hora',inp('hora',d.hora,'type="time" style="max-width:180px"')))
    +fl('Días',chips('preset',[['all','Todos los días'],['lv','Lunes a viernes'],['fs','Fines de semana']],d.dias.length===7?'all':d.dias.slice().sort().join()==='1,2,3,4,5'?'lv':d.dias.slice().sort().join()==='0,6'?'fs':'')+'<div style="height:8px"></div>'+chips('dias',[1,2,3,4,5,6,0].map(i=>[i,cap1(DOW[i])]),d.dias,true))
-   +fl('Recordatorio',chips('aviso',[['si','Avisarme a la hora'],['no','Sin aviso']],d.aviso)),
-  save:d=>{if(!(d.nombre||'').trim())throw 'Escribe el hábito.';if(!d.hora)throw 'Elige la hora.';if(!d.dias.length)throw 'Elige al menos un día.';
-   const o=d.id?S.habitos.find(x=>x.id===d.id):null,x={id:d.id||uid(),nombre:d.nombre.trim(),hora:d.hora,dias:d.dias.map(Number),aviso:d.aviso==='si',desde:o?o.desde:today()};
+   +fl('Recordatorio',chips('aviso',[['si',+d.cada?'Avisarme cada vez':'Avisarme a la hora'],['no','Sin aviso']],d.aviso)),
+  save:d=>{if(!(d.nombre||'').trim())throw 'Escribe el hábito.';if(!d.hora)throw 'Elige la hora.';if(+d.cada){if(!d.hasta)throw 'Elige hasta qué hora.';if(d.hasta<=d.hora)throw '«Hasta» debe ser más tarde que «Desde».'}if(!d.dias.length)throw 'Elige al menos un día.';
+   const o=d.id?S.habitos.find(x=>x.id===d.id):null,x={id:d.id||uid(),nombre:d.nombre.trim(),hora:d.hora,cada:+d.cada||0,hasta:+d.cada?d.hasta:'',dias:d.dias.map(Number),aviso:d.aviso==='si',desde:o?o.desde:today()};
    if(o)S.habitos[S.habitos.indexOf(o)]=x;else S.habitos.push(x);return d.id?'Hábito actualizado':'Hábito creado'},
   del:d=>delItem('habitos',d.id,'Hábito eliminado')},
  motivo:{title:()=>'¿Por qué no lo cumpliste?',hint:d=>esc(d.nombre)+' · Lo uso para ver qué te frena, sin juzgarte.',
@@ -668,11 +675,11 @@ const KAV=KEY+'-avisados';
 function audio(){try{AC=AC||new (window.AudioContext||window.webkitAudioContext)();if(AC.state==='suspended')AC.resume()}catch(e){}}
 function pito(){audio();try{const t=AC.currentTime+.03;for(let i=0;i<3;i++){const o=AC.createOscillator(),g=AC.createGain(),a=t+i*.32;o.type='square';o.frequency.value=1050;g.gain.setValueAtTime(.0001,a);g.gain.exponentialRampToValueAtTime(.35,a+.02);g.gain.setValueAtTime(.35,a+.16);g.gain.exponentialRampToValueAtTime(.0001,a+.21);o.connect(g).connect(AC.destination);o.start(a);o.stop(a+.23)}}catch(e){}try{navigator.vibrate&&navigator.vibrate([200,120,200,120,200])}catch(e){}}
 function callar(){clearInterval(pitoT);pitoT=null;cola=[];$('#aviso').className=''}
-function sonar(items){cola.push(...items);const el=$('#aviso');el.innerHTML=`<p class="cap" style="color:#C2410C;margin-bottom:4px">Es la hora</p>${cola.map(x=>`<div style="padding:6px 0"><b style="font-size:17px">${esc(x.t)}</b><br><small class="sub">${esc(x.s)}</small></div>`).join('')}<button class="btn pri w" style="--c:#EA580C;margin-top:8px" data-act="callar">Entendido</button>`;el.className='on';
+function sonar(items){for(const x of items){if(x.hid)cola=cola.filter(q=>q.hid!==x.hid);cola.push(x)}const el=$('#aviso');el.innerHTML=`<p class="cap" style="color:#C2410C;margin-bottom:4px">Es la hora</p>${cola.map(x=>`<div style="padding:6px 0"><b style="font-size:17px">${esc(x.t)}</b><br><small class="sub">${esc(x.s)}</small>${x.hid?`<button class="btn soft w" style="--c:#0F7A4B;--t:#DDF5E9;margin-top:6px" data-act="habVez" data-v="${x.hid}" data-d="${x.d}">${I('check',18,2.6)} Lo hice</button>`:''}</div>`).join('')}<button class="btn pri w" style="--c:#EA580C;margin-top:8px" data-act="callar">Entendido</button>`;el.className='on';
  clearInterval(pitoT);pitoN=0;pito();pitoT=setInterval(()=>{if(++pitoN>=12){clearInterval(pitoT);pitoT=null}else pito()},5000)}
 /* lo que toca: hasta 30 min de atraso, por si la app estaba cerrada */
 function tocan(ahora){const out=[],t=ymd(ahora),ms=(d,h)=>{const x=pd(d),[a,b]=h.split(':').map(Number);x.setHours(a,b);return x.getTime()},ya=q=>{const f=ahora.getTime()-q;return f>=0&&f<18e5};
- if(S.prefs.nHab!==false)for(const h of S.habitos){if(!h.aviso||!sched(h,t)||mark(h,t))continue;const q=ms(t,h.hora);if(ya(q))out.push({k:'h'+h.id+t+h.hora,t:h.nombre,s:'Hábito · '+h12(h.hora)})}
+ if(S.prefs.nHab!==false)for(const h of S.habitos){if(!h.aviso||!sched(h,t)||mark(h,t))continue;for(const hr of horas(h))if(ya(ms(t,hr)))out.push({k:'h'+h.id+t+hr,t:h.nombre,s:'Hábito · '+h12(hr)+(+h.cada?` · llevas ${nVeces(h,t)} de ${horas(h).length}`:''),hid:+h.cada?h.id:'',d:t})}
  if(S.prefs.nAg!==false)for(const d of [t,addD(t,1)])for(const a of ofDay(d)){if(a.aviso==='no'||done(a,d))continue;const q=ms(d,a.hora||'08:00'),s=rel(d)+' · '+h12(a.hora);
   if(ya(q))out.push({k:'a'+a.id+d+a.hora,t:a.titulo,s});else if(a.hora&&ya(q-a.aviso*6e4)&&q>ahora.getTime())out.push({k:'p'+a.id+d+a.hora+a.aviso,t:a.titulo,s:s+' · '+AV[a.aviso]})}
  return out}
@@ -702,9 +709,12 @@ const A={
  editAg:v=>openForm('ag',{...S.agenda.find(x=>x.id===v)}),
  agDone:(v,el)=>{const a=S.agenda.find(x=>x.id===v),d=el.dataset.d;a.hechos=a.hechos||{};if(a.hechos[d]){delete a.hechos[d];render(true);toast('Marcado como pendiente')}else{a.hechos[d]=true;render(true);toast('¡Hecho!',()=>{delete a.hechos[d]})}},
  agPos:(v,el)=>{const a=S.agenda.find(x=>x.id===v);openForm('pos',{aid:v,titulo:a.titulo,from:el.dataset.d,fecha:el.dataset.d<today()?today():el.dataset.d,hora:a.hora||'09:00',q:''})},
- newHab:()=>openForm('hab',{id:'',nombre:'',hora:'07:00',dias:['1','2','3','4','5','6','0'],aviso:'si'}),
- editHab:v=>{const x=S.habitos.find(q=>q.id===v);openForm('hab',{...x,dias:x.dias.map(String),aviso:x.aviso?'si':'no'})},
+ newHab:()=>openForm('hab',{id:'',nombre:'',hora:'07:00',cada:0,hasta:'20:00',dias:['1','2','3','4','5','6','0'],aviso:'si'}),
+ editHab:v=>{const x=S.habitos.find(q=>q.id===v);openForm('hab',{...x,cada:x.cada||0,hasta:x.hasta||'20:00',dias:x.dias.map(String),aviso:x.aviso?'si':'no'})},
  habDay:v=>{UI.habDay=addD(UI.habDay,+v);if(UI.habDay>today())UI.habDay=today();render(true)},
+ habVez:(v,el)=>{const x=S.habitos.find(q=>q.id===v),d=el.dataset.d;if(el.closest('#aviso')){const resto=cola.filter(q=>q.hid!==v);if(resto.length){cola=[];sonar(resto)}else callar()}
+  if(!x)return;S.veces=S.veces||{};const dd=S.veces[d]=S.veces[d]||{},tot=horas(x).length;if((dd[v]||0)>=tot)return;dd[v]=(dd[v]||0)+1;const fin=dd[v]>=tot&&!mark(x,d);if(fin)(S.logs[d]=S.logs[d]||{})[v]={ok:true};
+  render(true);toast(fin?'¡Completaste todas las veces de hoy!':`Anotado: ${dd[v]} de ${tot}`,()=>{const g=(S.veces[d]||{});if(g[v])g[v]--;if(fin&&S.logs[d])delete S.logs[d][v]})},
  habOk:v=>{const d=UI.habDay;(S.logs[d]=S.logs[d]||{})[v]={ok:true};const r=racha(S.habitos.find(x=>x.id===v));render(true);toast(r>1?`¡Bien! Racha de ${r} días`:'¡Bien hecho!',()=>{delete S.logs[d][v]})},
  habNo:v=>openForm('motivo',{hid:v,day:UI.habDay,nombre:S.habitos.find(x=>x.id===v).nombre,motivo:'',otro:''}),
  habUnmark:v=>openForm('marca',{hid:v,day:UI.habDay,nombre:S.habitos.find(x=>x.id===v).nombre}),
