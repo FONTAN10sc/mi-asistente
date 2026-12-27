@@ -152,6 +152,8 @@ button:active:not(:disabled){transform:scale(.96)}
 #view.anim>*:nth-child(2){animation-delay:.03s}#view.anim>*:nth-child(3){animation-delay:.06s}#view.anim>*:nth-child(n+4){animation-delay:.09s}
 @keyframes sube{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+#aviso{position:fixed;left:50%;top:calc(12px + env(safe-area-inset-top));transform:translate(-50%,-160%);visibility:hidden;width:calc(100% - 24px);max-width:456px;max-height:70vh;overflow:auto;background:#fff;border-radius:22px;padding:16px;box-shadow:0 12px 40px rgba(27,29,43,.35);border:2px solid #EA580C;z-index:50;transition:transform .25s}
+#aviso.on{transform:translate(-50%,0);visibility:visible}
 </style>
 </head>
 <body>
@@ -160,12 +162,13 @@ button:active:not(:disabled){transform:scale(.96)}
 <div id="veil"></div>
 <div id="sheet" role="dialog" aria-modal="true"><div class="grab"></div><div id="sb"></div></div>
 <div id="toast" role="status"></div>
+<div id="aviso" role="alert"></div>
 <script>
 {
 /* ---------- utilidades ---------- */
 const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
 const KEY='mi-asistente-proto-v2';
-const VER='2.6.0';
+const VER='2.6.1';
 const pad=n=>String(n).padStart(2,'0');
 const ymd=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
 const pd=s=>{const [y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d)};
@@ -252,17 +255,48 @@ function sample(){const t=today(),s=base();s.ejemplo=true;s.tasaFecha=t;
  s.logs[t]={[H[0].id]:{ok:true}};if(H[1].dias.includes(pd(t).getDay()))s.logs[t][H[1].id]={ok:true};
  s.objetivos=[{id:uid(),nombre:'Fondo de emergencia',unidad:'$',meta:2000,actual:760,creado:addD(t,-60),fecha:addD(t,120)},{id:uid(),nombre:'Leer libros este año',unidad:'libros',meta:12,actual:4,creado:addD(t,-200),fecha:addD(t,40)}];
  return s}
-let S;try{S=JSON.parse(localStorage.getItem(KEY))}catch(e){}
-if(!S||!S.cuentas){try{S=JSON.parse(localStorage.getItem(KEY+'-bk'))}catch(e){}}
-if(!S||!S.cuentas)S=sample();
+/* ---------- guardado seguro (v2.6.1) ---------- */
+const leer=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
+const parse=t=>{try{const x=JSON.parse(t);return x&&Array.isArray(x.cuentas)&&Array.isArray(x.movs)?x:null}catch(e){return null}};
+const vacio=s=>!s||!(s.movs.length||(s.fijos||[]).length||(s.agenda||[]).length||(s.habitos||[]).length||(s.objetivos||[]).length||Object.keys(s.presus||{}).length||s.cuentas.some(c=>+c.inicial));
+const KD=KEY+'-dia-',KA=KEY+'-antes';
+const dias=()=>{const o=[];try{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k.startsWith(KD))o.push(k)}}catch(e){}return o.sort().reverse()};
+/* copia del día: cómo estaban los datos al empezar el día; quedan las últimas 7 */
+function copiaDia(raw){const k=KD+today();if(!raw||leer(k))return;const x=parse(raw);if(!x||x.ejemplo||vacio(x)||(x.prefs||{}).bkLocal===false)return;
+ try{localStorage.setItem(k,raw);dias().slice(7).forEach(q=>localStorage.removeItem(q))}catch(e){}}
+const antes=()=>{try{const a=JSON.parse(leer(KA));return Array.isArray(a)?a:[]}catch(e){return[]}};
+/* copia automática antes de borrar, reemplazar o restaurar; quedan las últimas 3 */
+function copiaAntes(motivo){if(vacio(S))return;try{localStorage.setItem(KA,JSON.stringify([{t:new Date().toISOString(),motivo,raw:JSON.stringify(S)},...antes()].slice(0,3)))}catch(e){}}
+/* quita solo lo que es del ejemplo; lo que la persona anotó se queda */
+function sinEjemplo(s){const e=sample(),b=base(),n=Object.assign(base(),s),L={};
+ const firma={movs:x=>[x.tipo,x.nombre,x.monto,x.moneda,x.cat].join('|'),fijos:x=>[x.nombre,x.monto,x.moneda].join('|'),agenda:x=>[x.titulo,x.hora,x.repite].join('|'),habitos:x=>[x.nombre,x.hora].join('|'),objetivos:x=>[x.nombre,x.meta,x.actual].join('|')};
+ for(const k in firma){const q=e[k].map(firma[k]);n[k]=(s[k]||[]).filter(x=>{const i=q.indexOf(firma[k](x));if(i<0)return true;q.splice(i,1);return false})}
+ const usa=new Set();n.movs.forEach(m=>{usa.add(m.cuenta);usa.add(m.destino)});n.fijos.forEach(f=>usa.add(f.cuenta));
+ n.cuentas=s.cuentas.map(c=>{const ej=e.cuentas.some(q=>q.nombre===c.nombre&&q.moneda===c.moneda&&+q.inicial===+c.inicial);return ej?(usa.has(c.id)?{...c,inicial:0}:null):c}).filter(Boolean);
+ if(!n.cuentas.length)n.cuentas=b.cuentas;
+ n.presus={};for(const c in s.presus||{})if(e.presus[c]!==s.presus[c])n.presus[c]=s.presus[c];
+ const ids=new Set(n.habitos.map(h=>h.id));n.logs={};for(const d in s.logs||{})for(const h in s.logs[d])if(ids.has(h))(n.logs[d]=n.logs[d]||{})[h]=s.logs[d][h];
+ if(n.tasa===243)n.tasaFecha=null;n.ejemplo=false;delete n.ejemploPedido;return n}
+let lastRaw=leer(KEY),S=parse(lastRaw);
+if(!S&&lastRaw){try{localStorage.setItem(KEY+'-danado',lastRaw)}catch(e){}}
+if(!S)S=parse(leer(KEY+'-bk'));
+if(!S)S=base();
+copiaDia(JSON.stringify(S));
+if(S.ejemplo&&!S.ejemploPedido){copiaAntes('quitar los datos de ejemplo');S=sinEjemplo(S);S.guardado=''}
 /* reparación: movimientos guardados con la tasa de fábrica (243) antes de configurar la tasa real */
 if(!S.ejemplo&&!S.fixTasa243&&S.tasa!==243){for(const m of S.movs)if(m.tasa===243||!m.tasa)m.tasa=S.tasa;S.fixTasa243=true}
 let STORE_OK=(()=>{try{const k='__t'+Date.now();localStorage.setItem(k,'1');const ok=localStorage.getItem(k)==='1';localStorage.removeItem(k);return ok}catch(e){return false}})();
 try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()}catch(e){}
 let lastJ=null,CLOUD=null,CLOUD_OK=false,cloudBusy=false,cloudPend=false,cloudT;
 const sinG=()=>{const g=S.guardado;delete S.guardado;const j=JSON.stringify(S);S.guardado=g;return j};
+/* si otra pestaña guardó algo, se toma eso antes de tocar nada */
+function sincroniza(){const raw=leer(KEY);if(!raw||raw===lastRaw)return false;const x=parse(raw);if(!x)return false;lastRaw=raw;S=x;lastJ=sinG();return true}
 const save=()=>{const j=sinG();if(lastJ!==null&&j===lastJ&&S.guardado)return;const cambio=lastJ!==null&&j!==lastJ;lastJ=j;if(cambio||!S.guardado)S.guardado=new Date().toISOString();
- try{const all=JSON.stringify(S);localStorage.setItem(KEY,all);try{localStorage.setItem(KEY+'-bk',all)}catch(e){}STORE_OK=true}catch(e){STORE_OK=false}if(cambio)subirNube()};
+ const all=JSON.stringify(S);copiaDia(leer(KEY));
+ const pon=()=>{localStorage.setItem(KEY,all);lastRaw=all;STORE_OK=true};
+ try{pon()}catch(e){STORE_OK=false;for(const k of dias().reverse()){try{localStorage.removeItem(k);pon();break}catch(e2){}}}
+ if(STORE_OK&&!vacio(S))try{localStorage.setItem(KEY+'-bk',all)}catch(e){}
+ if(cambio)subirNube()};
 function subirNube(){if(!CLOUD||S.ejemplo)return;clearTimeout(cloudT);cloudT=setTimeout(async()=>{if(cloudBusy){cloudPend=true;return}cloudBusy=true;
  try{const j=JSON.stringify(S);if(j.length>250000)throw 0;await CLOUD.set({json:j,guardado:S.guardado||''});CLOUD_OK=true}catch(e){CLOUD_OK=false}
  cloudBusy=false;estado();if(cloudPend){cloudPend=false;subirNube()}},1200)}
@@ -271,13 +305,13 @@ function estado(){$$('[data-estado]').forEach(e=>{e.textContent=estadoTxt()+' ·
 async function initNube(){try{if(!window.claude||!claude.use)return;const db=await claude.use('db'),us=await claude.use('user');if(!db||!us)return;const id=await us.id();if(!id)return;
  const ref=db.doc('data/users/'+id+'/estado'),snap=await ref.get();CLOUD=ref;CLOUD_OK=true;
  if(snap.exists){const d=snap.data()||{};let rem=null;try{rem=JSON.parse(d.json)}catch(e){}
-  if(rem&&rem.cuentas&&((S.ejemplo&&!rem.ejemplo)||!S.guardado||(d.guardado||'')>S.guardado)){S=Object.assign(base(),rem);lastJ=null;save();render(true);toast('Datos recuperados de tu cuenta');return}}
- if(!S.ejemplo&&(!snap.exists||(snap.data()||{}).guardado!==S.guardado))subirNube();render(true)}catch(e){CLOUD_OK=false}}
+  if(rem&&rem.cuentas&&((S.ejemplo&&!rem.ejemplo)||(vacio(S)&&!vacio(rem))||!S.guardado||(d.guardado||'')>S.guardado)){S=Object.assign(base(),rem);lastJ=null;save();render(true);toast('Datos recuperados de tu cuenta');return}}
+ if(!S.ejemplo&&!vacio(S)&&(!snap.exists||(snap.data()||{}).guardado!==S.guardado))subirNube();render(true)}catch(e){CLOUD_OK=false}}
 const hace=iso=>{if(!iso)return'nunca';const m=Math.round((Date.now()-new Date(iso))/6e4);return m<1?'hace un momento':m<60?'hace '+m+' min':m<1440?'hace '+Math.round(m/60)+' h':'hace '+Math.round(m/1440)+' días'};
 async function bajarCopia(){const txt=JSON.stringify(S,null,1),fn='mi-asistente-copia-'+today()+'.json';
  try{const dl=window.claude&&claude.use?await claude.use('downloads'):null;if(dl){await dl.save({filename:fn,data:txt});S.ultimaCopia=today();save();render(true);toast('Copia guardada');return}}catch(e){toast('No se guardó la copia');return}
  try{const b=new Blob([txt],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=fn;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);S.ultimaCopia=today();save();toast('Copia descargada: guárdala en Descargas o Drive')}catch(e){toast('No se pudo descargar la copia')}}
-function subirCopia(){const i=document.createElement('input');i.type='file';i.accept='.json,application/json';i.onchange=()=>{const f=i.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);if(!d||!Array.isArray(d.cuentas)||!Array.isArray(d.movs))throw 0;openForm('confirm',{text:`La copia tiene ${d.movs.length} movimiento${d.movs.length===1?'':'s'}, ${d.cuentas.length} cuenta${d.cuentas.length===1?'':'s'} y ${(d.habitos||[]).length} hábito${(d.habitos||[]).length===1?'':'s'}. Reemplazará lo que tienes ahora.`,label:'Restaurar copia',run:()=>{S=Object.assign(base(),d);S.ejemplo=false}})}catch(e){toast('Ese archivo no es una copia válida')}};r.readAsText(f)};i.click()}
+function subirCopia(){const i=document.createElement('input');i.type='file';i.accept='.json,application/json';i.onchange=()=>{const f=i.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);if(!d||!Array.isArray(d.cuentas)||!Array.isArray(d.movs))throw 0;openForm('confirm',{text:`La copia tiene ${d.movs.length} movimiento${d.movs.length===1?'':'s'}, ${d.cuentas.length} cuenta${d.cuentas.length===1?'':'s'} y ${(d.habitos||[]).length} hábito${(d.habitos||[]).length===1?'':'s'}. Reemplazará lo que tienes ahora.`,label:'Restaurar copia',run:()=>{copiaAntes('restaurar una copia');S=Object.assign(base(),d);S.ejemplo=false}})}catch(e){toast('Ese archivo no es una copia válida')}};r.readAsText(f)};i.click()}
 const UI={scr:'inicio',finTab:'mov',finMes:0,agWeek:0,agDay:today(),habDay:today(),habTab:'hoy',evo:'semana'};
 try{const h=location.hash.slice(1);if(MOD[h])UI.scr=h}catch(e){}
 
@@ -332,7 +366,7 @@ function consejos(){const t=today(),out=[];
 
 /* ---------- vistas ---------- */
 const alerta=()=>!STORE_OK&&!CLOUD_OK?`<div id="alerta" class="err" style="margin:0;display:flex;flex-direction:column;gap:8px"><span>⚠ Este navegador NO está guardando tus datos. Si cierras, se pierden.</span><span style="font-weight:600;font-size:13px">Ábrela desde el enlace en Chrome (no desde WhatsApp ni el visor de archivos), o haz una copia ahora.</span><button class="btn pri" style="--c:#B42318" data-act="copia">Hacer copia ahora</button></div>`:'';
-const demo=()=>alerta()+(S.ejemplo?`<div class="demo"><span>Estás viendo datos de ejemplo</span><button data-act="limpiar">Empezar en limpio</button></div>`:'');
+const demo=()=>alerta()+(S.ejemplo?`<div class="demo"><span>Estás viendo datos de ejemplo</span><button data-act="limpiar">Quitar ejemplo</button></div>`:'');
 const hdr=(sub,title,btn)=>`<header class="top"><div><p class="sub">${sub}</p><h1>${title}</h1></div>${btn||''}</header>`;
 const addBtn=(act,label)=>`<button class="ib pri" data-act="${act}" aria-label="${label}">${I('plus',24,2.4)}</button>`;
 const icon=(ic,col,s=42)=>`<span class="ic" style="width:${s}px;height:${s}px;background:${tint(col)};color:${col}">${I(ic,s>38?21:19)}</span>`;
@@ -341,9 +375,10 @@ const ring=(p,col,sz=74)=>{const r=(sz-10)/2,c=2*Math.PI*r;return`<svg width="${
 
 function vInicio(){const t=today(),hr=new Date().getHours(),sal=hr<12?'Buenos días':hr<19?'Buenas tardes':'Buenas noches';
  let h=hdr(`${flong(t)} · <span class="pill" style="background:#E9E7FF;color:#2E2A6E">v${VER}</span>`,`${sal}${S.nombre?', '+esc(S.nombre):''}`,`<button class="ib" data-act="go" data-v="ajustes" aria-label="Ajustes">${I('gear')}</button>`)+demo();
+ {const hoy=S.tasaFecha===today();h+=`<section class="card" style="display:flex;align-items:center;gap:12px;padding:14px 16px;${hoy?'':'box-shadow:0 0 0 2px #F5C542,0 6px 20px rgba(27,29,43,.05)'}">${icon('bank','#0F7A4B')}<div style="flex:1"><p class="cap">Dólar BCV</p><b class="num" style="font-size:22px;font-weight:800">Bs ${nf2.format(S.tasa)}</b><small style="display:block;font-size:12.5px;font-weight:600;color:${hoy?'#0F7A4B':'#9A6700'}">${hoy?'✓ Actualizado hoy':S.tasaFecha?'Sin actualizar desde '+rel(S.tasaFecha).toLowerCase():'Aún no lo has puesto'}</small></div><button class="btn pri" style="--c:#0F7A4B" data-act="tasa">Cambiar</button></section>`}
  const pasos=[[!!S.nombre,'Dime cómo te llamo','perfil',''],[S.movs.length>0||S.fijos.length>0,'Registra tu sueldo o tu primer ingreso','newMov','ingreso'],[S.habitos.length>0,'Crea tu primer hábito','newHab',''],[S.agenda.length>0,'Agenda un compromiso','newAg',''],[S.objetivos.length>0,'Define un objetivo','newObj','']];
  const falta=pasos.filter(p=>!p[0]).length;
- if(falta&&!S.ejemplo)h+=`<section class="card"><div class="ch"><p class="cap">Primeros pasos</p><span class="sub"><b>${pasos.length-falta} de ${pasos.length}</b> listos</span></div>${bar((pasos.length-falta)/pasos.length*100,'#18A167')}${!S.movs.length&&!S.habitos.length?`<button class="btn soft w" style="margin-top:12px" data-act="restaurar">¿Ya usabas la app? Restaura tu copia</button>`:''}<div style="margin-top:6px">${pasos.filter(p=>!p[0]).map(p=>`<button class="it" data-act="${p[2]}" data-v="${p[3]}">${icon('plus','#2E2A6E',36)}<span class="tx"><b>${p[1]}</b></span><span class="chev">${I('chev',18)}</span></button>`).join('')}</div></section>`;
+ if(falta&&!S.ejemplo)h+=`<section class="card"><div class="ch"><p class="cap">Primeros pasos</p><span class="sub"><b>${pasos.length-falta} de ${pasos.length}</b> listos</span></div>${bar((pasos.length-falta)/pasos.length*100,'#18A167')}${!S.movs.length&&!S.habitos.length?`<button class="btn soft w" style="margin-top:12px" data-act="restaurar">¿Ya usabas la app? Restaura tu copia</button>${copias().length?'<button class="btn soft w" style="margin-top:8px" data-act="recuperar">Recuperar datos anteriores</button>':''}`:''}<div style="margin-top:6px">${pasos.filter(p=>!p[0]).map(p=>`<button class="it" data-act="${p[2]}" data-v="${p[3]}">${icon('plus','#2E2A6E',36)}<span class="tx"><b>${p[1]}</b></span><span class="chev">${I('chev',18)}</span></button>`).join('')}</div></section>`;
  if(!S.ejemplo&&S.movs.length&&S.ultimaCopia!==today())h+=`<div class="demo" style="background:#E9E7FF;color:#2E2A6E"><span>Haz una copia de tus datos ${S.ultimaCopia?'(la última fue '+rel(S.ultimaCopia).toLowerCase()+')':'(nunca has hecho una)'}</span><button style="background:#2E2A6E" data-act="copia">Copiar</button></div>`;
  const cs=consejos();
  h+=`<section class="card rep"><div class="ch" style="justify-content:flex-start;gap:10px"><span class="ic" style="width:38px;height:38px;background:#FFD66B;color:#2E2A6E">${I('spark',20,2.2)}</span><p class="cap">Tu asistente</p></div>${cs.length?cs.slice(0,2).map(c=>`<p>${esc(c)}</p>`).join(''):`<p>Aún no tengo datos suficientes para analizarte. Registra tus hábitos y movimientos unos días y te diré con claridad cómo vas.</p>`}<button class="lk" style="color:#FFD66B;padding:0" data-act="go" data-v="evolucion">Ver informe completo →</button></section>`;
@@ -375,7 +410,7 @@ function vFinanzas(){const k=mkOff(UI.finMes);
   const m0=mesTot(mkOff(0)),th=S.tasaFecha===today();
   h+=`<section class="hero"><p class="lbl">Dinero disponible</p><div class="big num">${usdf(total())}</div><span class="bs num">≈ ${bsf(total()*S.tasa)}</span>
   <div class="io"><div><span>${I('up',15,2.4)} Entró este mes</span><b class="num">+${usdf(m0.i)}</b></div><div><span>${I('down',15,2.4)} Salió este mes</span><b class="num">−${usdf(m0.g)}</b></div></div>
-  <div class="tasa"><span class="num">Tasa: Bs ${nf2.format(S.tasa)} por $1<small style="color:${th?'#D6F5E6':'#FFE08A'}">${th?'✓ Actualizada hoy':S.tasaFecha?'⚠ Sin actualizar desde '+rel(S.tasaFecha).toLowerCase():'⚠ Aún no la has puesto'}</small></span><button data-act="tasa">Cambiar</button></div></section>`;
+  <div class="tasa"><span class="num">Dólar BCV: Bs ${nf2.format(S.tasa)}<small style="color:${th?'#D6F5E6':'#FFE08A'}">${th?'✓ Actualizada hoy':S.tasaFecha?'⚠ Sin actualizar desde '+rel(S.tasaFecha).toLowerCase():'⚠ Aún no la has puesto'}</small></span><button data-act="tasa">Cambiar</button></div></section>`;
   h+=`<div class="row3">${[['gasto','Gasto','down','#B4441B'],['ingreso','Ingreso','up','#0F7A4B'],['transfer','Transferir','swap','#2563EB']].map(([v,l,ic,col])=>`<button class="qa" data-act="newMov" data-v="${v}">${icon(ic,col,38)}${l}</button>`).join('')}</div>`;
   if(S.fijos.length)h+=`<section class="card"><div class="ch"><p class="cap">Ingresos y gastos fijos</p><button class="lk" style="color:#0F7A4B" data-act="newFijo">+ Agregar</button></div>${S.fijos.length?S.fijos.map(f=>{const ci=catInfo(f.cat),n=nextF(f),due=n<=today();
    return`<div class="it">${icon(ci.ic,ci.col)}<button class="tx" style="border:0;background:none;text-align:left;padding:0" data-act="editFijo" data-v="${f.id}"><b>${esc(f.nombre)}</b><small>${frecTxt(f)} · ${f.tipo==='ingreso'?'+':'−'}${fm(f.monto,f.moneda)}</small><small style="color:${due?'#B42318':'var(--mut)'};font-weight:${due?700:500}">${due?(n<today()?'Pendiente desde ':'Toca ')+rel(n).toLowerCase():'Próximo: '+fdate(n)}</small>${f.ultimo&&!due?`<small style="color:#0F7A4B;font-weight:700">✓ Registrado ${rel(f.ultimo).toLowerCase()}</small>`:''}</button>${due?`<button class="btn soft" style="min-height:40px;--c:#0F7A4B;--t:#DDF5E9" data-act="regFijo" data-v="${f.id}">Registrar</button>`:`<span class="chev">${I('chev',18)}</span>`}</div>`}).join(''):`<p class="sub" style="padding:4px 0 8px">Agrega tu sueldo, alquiler o servicios que se repiten. Te avisaré cuando toquen.</p>`}</section>`;
@@ -479,13 +514,13 @@ function vAjustes(){const sw=(k,t,s)=>`<label class="it"><span class="tx"><b>${t
  const go=(act,t,s,col)=>`<button class="it" data-act="${act}"><span class="tx"><b ${col?`style="color:${col}"`:''}>${t}</b>${s?`<small>${s}</small>`:''}</span><span class="chev">${I('chev',18)}</span></button>`;
  return`<header class="top" style="justify-content:flex-start"><button class="ib" data-act="go" data-v="inicio" aria-label="Volver">${I('back')}</button><h1>Ajustes</h1></header>
  <section class="card"><p class="cap">Perfil</p>${go('perfil','Tu nombre',S.nombre?esc(S.nombre):'Sin configurar')}${go('perfil','Meta de cumplimiento diaria',S.meta+' %')}</section>
- <section class="card"><p class="cap">Dinero</p>${go('tasa','Tasa del día','Bs '+nf2.format(S.tasa)+' por $1 · cada movimiento guarda la suya')}<button class="it" data-act="goCuentas"><span class="tx"><b>Mis cuentas</b><small>${S.cuentas.length} cuenta${S.cuentas.length===1?'':'s'}</small></span><span class="chev">${I('chev',18)}</span></button></section>
+ <section class="card"><p class="cap">Dinero</p>${go('tasa','Dólar BCV','Bs '+nf2.format(S.tasa)+' por $1 · cada movimiento guarda la suya')}<button class="it" data-act="goCuentas"><span class="tx"><b>Mis cuentas</b><small>${S.cuentas.length} cuenta${S.cuentas.length===1?'':'s'}</small></span><span class="chev">${I('chev',18)}</span></button></section>
  <section class="card"><p class="cap">Seguridad</p>${sw('pin','Bloqueo con PIN','Pide tu PIN al abrir la app')}${sw('bio','Huella o rostro','Desbloqueo más rápido')}</section>
- <section class="card"><p class="cap">Notificaciones</p>${sw('nAg','Recordatorios de agenda')}${sw('nHab','Avisos de hábitos','A la hora de cada hábito')}${sw('nInf','Informe semanal','Domingo a las 8:00 p. m.')}</section>
- <section class="card"><p class="cap">Respaldo</p><div class="it" style="border:0"><span class="tx"><b style="color:${STORE_OK||CLOUD_OK?'#0F7A4B':'#B42318'}">${estadoTxt()}</b><small>Último cambio guardado: ${hace(S.guardado)}${CLOUD_OK?' · se recupera aunque cambies de teléfono o navegador':''} · Última copia descargada: ${S.ultimaCopia?rel(S.ultimaCopia).toLowerCase():'nunca'}</small></span></div>${go('copia','Hacer copia de seguridad','Copia todos tus datos para guardarlos aparte')}${go('restaurar','Restaurar una copia','Carga un archivo que descargaste antes')}${sw('bkLocal','Copia diaria en el teléfono','Guarda las últimas 7')}${sw('bkDrive','Copia en Google Drive','Solo cuando hay internet')}</section>
- <section class="card"><p class="cap">Datos</p>${go('ejemplo','Cargar datos de ejemplo','Reemplaza lo que tienes por un ejemplo')}${go('borrar','Borrar todos mis datos','No se puede deshacer','#B42318')}</section>
+ <section class="card"><p class="cap">Notificaciones</p>${sw('nAg','Pitido de tareas y compromisos','Antes, según el aviso que elegiste, y a la hora')}${sw('nHab','Pitido de hábitos','A la hora de cada hábito')}${go('probarPito','Probar el pitido','Suena con la app abierta en pantalla')}${sw('nInf','Informe semanal','Domingo a las 8:00 p. m.')}</section>
+ <section class="card"><p class="cap">Respaldo</p><div class="it" style="border:0"><span class="tx"><b style="color:${STORE_OK||CLOUD_OK?'#0F7A4B':'#B42318'}">${estadoTxt()}</b><small>Último cambio guardado: ${hace(S.guardado)}${CLOUD_OK?' · se recupera aunque cambies de teléfono o navegador':''} · Última copia descargada: ${S.ultimaCopia?rel(S.ultimaCopia).toLowerCase():'nunca'}</small></span></div>${go('copia','Hacer copia de seguridad','Copia todos tus datos para guardarlos aparte')}${go('recuperar','Recuperar datos anteriores','Vuelve a como estaban otro día')}${go('restaurar','Restaurar una copia','Carga un archivo que descargaste antes')}${sw('bkLocal','Copia diaria en el teléfono','Guarda las últimas 7')}${sw('bkDrive','Copia en Google Drive','Solo cuando hay internet')}</section>
+ <section class="card"><p class="cap">Datos</p>${go('ejemplo','Cargar datos de ejemplo','Reemplaza lo que tienes por un ejemplo')}${go('borrar','Borrar todos mis datos','Queda una copia para recuperarlos','#B42318')}</section>
  <p style="text-align:center;margin:0;font-weight:800;color:#2E2A6E">Versión ${VER}</p>
- <p class="sub" style="text-align:center">Prototipo de diseño · en la app real el PIN, los avisos y las copias funcionan en el teléfono.</p>`}
+ <p class="sub" style="text-align:center">Prototipo de diseño · en la app real el PIN, el informe y la copia en Drive funcionan en el teléfono.</p>`}
 
 const VIEWS={inicio:vInicio,finanzas:vFinanzas,agenda:vAgenda,habitos:vHabitos,evolucion:vEvolucion,ajustes:vAjustes};
 const NAV=[['inicio','Inicio','home'],['finanzas','Finanzas','wallet'],['agenda','Agenda','cal'],['habitos','Hábitos','habit'],['evolucion','Mi evolución','trend']];
@@ -536,7 +571,7 @@ const FD={
    if(!d.cuenta)throw 'Elige la cuenta.';
    if(d.tipo==='transfer'){if(!d.destino)throw 'Elige a qué cuenta va.';if(d.destino===d.cuenta)throw 'Las cuentas deben ser distintas.'}else if(!d.cat)throw 'Elige una categoría.';
    const m={id:d.id||uid(),tipo:d.tipo,nombre:(d.nombre||'').trim(),monto,moneda:d.moneda,tasa,cat:d.tipo==='transfer'?'':d.cat,cuenta:d.cuenta,destino:d.tipo==='transfer'?d.destino:'',fecha:d.fecha||today()};
-   if(d.id){const i=S.movs.findIndex(x=>x.id===d.id);m.fijoId=S.movs[i].fijoId;S.movs[i]=m;return 'Cambios guardados'}
+   if(d.id){const i=S.movs.findIndex(x=>x.id===d.id);m.fijoId=S.movs[i].fijoId;if(S.movs[i].due)m.due=S.movs[i].due;S.movs[i]=m;return 'Cambios guardados'}
    if(d.frec!=='una'&&d.tipo!=='transfer'){let dia=d.dia;if(d.frec==='mensual'){dia=parseInt(d.dia,10);if(!(dia>=1&&dia<=31))throw 'Escribe un día del 1 al 31.'}
     const f={id:uid(),tipo:d.tipo,nombre:m.nombre||catInfo(d.cat).n,monto,moneda:d.moneda,cat:d.cat,cuenta:d.cuenta,frec:d.frec,dia,desde:today(),ultimo:null};
     if(d.regHoy==='si'){m.fijoId=f.id;m.nombre=f.nombre;S.movs.push(m);f.ultimo=m.fecha}
@@ -555,7 +590,7 @@ const FD={
  reg:{title:d=>'Registrar '+esc(d.nombre.toLowerCase()),hint:d=>`Tocaba ${rel(d.fecha).toLowerCase()}. Corrige el monto si cambió.`,
   body:d=>fl('Monto',`<div style="display:flex;gap:8px"><input class="in amt" data-k="monto" inputmode="decimal" value="${esc(d.monto)}" style="flex:1">${chips('moneda',[['USD','$'],['Bs','Bs']],d.moneda)}</div>`)+fl('Fecha',inp('fecha',d.fecha,'type="date"')),
   saveLabel:()=>'Registrar',
-  save:d=>{const f=S.fijos.find(x=>x.id===d.fid),monto=pnum(d.monto,'Escribe el monto.');S.movs.push({id:uid(),tipo:f.tipo,nombre:f.nombre,monto,moneda:d.moneda,tasa:S.tasa,cat:f.cat,cuenta:f.cuenta,destino:'',fecha:d.fecha,fijoId:f.id});f.ultimo=d.due;return f.nombre+' registrado'}},
+  save:d=>{const f=S.fijos.find(x=>x.id===d.fid),monto=pnum(d.monto,'Escribe el monto.');S.movs.push({id:uid(),tipo:f.tipo,nombre:f.nombre,monto,moneda:d.moneda,tasa:S.tasa,cat:f.cat,cuenta:f.cuenta,destino:'',fecha:d.fecha,fijoId:f.id,due:d.due});f.ultimo=d.due;return f.nombre+' registrado'}},
  cuenta:{title:d=>d.id?'Editar cuenta':'Nueva cuenta',
   body:d=>fl('Nombre',inp('nombre',d.nombre,'placeholder="Ej.: Banesco, Zelle, Binance" maxlength="30"'))+fl('Tipo',chips('tipo',Object.entries(ACC).map(([k,v])=>[k,v[0]]),d.tipo))+fl('Moneda',chips('moneda',[['USD','Dólares ($)'],['Bs','Bolívares (Bs)']],d.moneda))
    +fl(d.id?'Saldo inicial':'¿Cuánto tienes hoy en esta cuenta?',inp('inicial',d.inicial,'inputmode="decimal" placeholder="0,00"'),d.id?'Saldo actual: '+fm(saldo(acc(d.id)),d.moneda)+'. Cambia el saldo inicial solo si arrancó mal.':''),
@@ -567,8 +602,8 @@ const FD={
   body:d=>(d.id?'':fl('Categoría',`<div class="cats">${CAT.gasto.filter(c=>!(c[0] in S.presus)).map(([id,n,ic,col])=>`<button type="button" class="cat ${d.cat===id?'on':''}" data-act="fset" data-k="cat" data-v="${id}"><span class="ic" style="background:${tint(col)};color:${col}">${I(ic,19)}</span>${n}</button>`).join('')}</div>`))+fl('Límite mensual en dólares',inp('lim',d.lim,'inputmode="decimal" placeholder="Ej.: 150"')),
   save:d=>{if(!d.cat)throw 'Elige la categoría.';S.presus[d.cat]=pnum(d.lim,'Escribe el límite.');return 'Presupuesto guardado'},
   del:d=>{const v=S.presus[d.cat];delete S.presus[d.cat];toast('Presupuesto eliminado',()=>{S.presus[d.cat]=v})}},
- tasa:{title:()=>'Tasa del día',hint:()=>'Bolívares por cada dólar. Solo afecta los movimientos nuevos: los anteriores guardan su tasa.',
-  body:d=>{const n=S.movs.filter(m=>m.fecha===today()).length;return fl('Tasa (Bs por $1)',inp('tasa',d.tasa,'inputmode="decimal"'))+(n?fl(`¿Aplicarla también a los ${n} movimiento${n>1?'s':''} de hoy?`,chips('aplicar',[['si','Sí, corregirlos'],['no','No, solo a los nuevos']],d.aplicar),'Úsalo si registraste algo hoy antes de poner la tasa correcta.'):'')},focus:1,
+ tasa:{title:()=>'Dólar BCV de hoy',hint:()=>'Escribe el valor oficial del Banco Central: bolívares por cada dólar. Solo afecta los movimientos nuevos: los anteriores guardan su tasa.',
+  body:d=>{const n=S.movs.filter(m=>m.fecha===today()).length;return fl('Valor del dólar (Bs por $1)',inp('tasa',d.tasa,'inputmode="decimal"'))+(n?fl(`¿Aplicarla también a los ${n} movimiento${n>1?'s':''} de hoy?`,chips('aplicar',[['si','Sí, corregirlos'],['no','No, solo a los nuevos']],d.aplicar),'Úsalo si registraste algo hoy antes de poner la tasa correcta.'):'')},focus:1,
   save:d=>{S.tasa=pnum(d.tasa,'Escribe una tasa válida.');S.tasaFecha=today();let n=0;if(d.aplicar==='si')for(const m of S.movs)if(m.fecha===today()){m.tasa=S.tasa;n++}return n?`Tasa actualizada y aplicada a ${n} movimiento${n>1?'s':''} de hoy`:'Tasa actualizada'}},
  ag:{focus:1,title:d=>d.id?'Editar compromiso':'Nuevo compromiso',
   body:d=>fl('¿Qué tienes que hacer?',inp('titulo',d.titulo,'placeholder="Ej.: Pagar el condominio" maxlength="60"'))+`<div class="row2">${fl('Fecha',inp('fecha',d.fecha,'type="date"'))}${fl('Hora',inp('hora',d.hora,'type="time"'),'Vacío = todo el día')}</div>`
@@ -615,13 +650,34 @@ const FD={
   body:d=>`<textarea class="in" data-k="txt" style="height:120px;font-size:12px" placeholder="Pega aquí la copia">${esc(d.txt)}</textarea><button type="button" class="lk" data-act="elegirArch">o elegir un archivo .json</button><div style="height:10px"></div>`,
   saveLabel:()=>'Restaurar',
   save:d=>{let x;try{x=JSON.parse((d.txt||'').trim())}catch(e){throw 'Ese texto no es una copia válida. Cópialo completo.'}if(!x||!Array.isArray(x.cuentas)||!Array.isArray(x.movs))throw 'Ese texto no es una copia válida.';
-   S=Object.assign(base(),x);S.ejemplo=false;return `Copia restaurada: ${x.movs.length} movimiento${x.movs.length===1?'':'s'}`}},
+   copiaAntes('restaurar una copia');S=Object.assign(base(),x);S.ejemplo=false;return `Copia restaurada: ${x.movs.length} movimiento${x.movs.length===1?'':'s'}`}},
+ recuperar:{title:()=>'Recuperar datos anteriores',hint:()=>'Elige a qué momento quieres volver. Lo que tienes ahora también queda guardado.',
+  body:()=>{const l=copias();return l.length?l.map((c,i)=>`<button type="button" class="it" data-act="recuperaUna" data-v="${i}"><span class="tx"><b>${esc(c.t)}</b><small>${esc(c.n)}</small></span><span class="chev">${I('chev',18)}</span></button>`).join(''):'<p class="sub" style="margin:0 0 12px">Todavía no hay copias. La app guarda una sola cada día que la uses.</p>'}},
  confirm:{title:()=>'¿Seguro?',body:d=>`<p style="margin:0 0 16px;font-size:15px">${esc(d.text)}</p>`,saveLabel:d=>d.label,save:d=>{d.run();return ''}}
 };
-function syncFijo(fid){const f=S.fijos.find(x=>x.id===fid);if(!f)return;const ds=S.movs.filter(m=>m.fijoId===fid).map(m=>m.fecha).sort();f.ultimo=ds.length?ds[ds.length-1]:null;if(!f.ultimo&&f.desde>today())f.desde=today()}
+function syncFijo(fid){const f=S.fijos.find(x=>x.id===fid);if(!f)return;const ds=S.movs.filter(m=>m.fijoId===fid).map(m=>m.due||m.fecha).sort();f.ultimo=ds.length?ds[ds.length-1]:null;if(!f.ultimo&&f.desde>today())f.desde=today()}
 function delItem(key,id,msg){const i=S[key].findIndex(x=>x.id===id);if(i<0)return;const [it]=S[key].splice(i,1);if(key==='movs'&&it.fijoId)syncFijo(it.fijoId);
  toast(msg,()=>{S[key].splice(i,0,it);if(key==='movs'&&it.fijoId)syncFijo(it.fijoId)})}
 
+const resumen=s=>`${s.movs.length} movimientos · ${(s.agenda||[]).length} compromisos · ${(s.habitos||[]).length} hábitos`;
+function copias(){const o=[];for(const a of antes()){const x=parse(a.raw);if(x){const d=new Date(a.t);o.push({t:'Antes de '+a.motivo,n:rel(ymd(d))+', '+h12(pad(d.getHours())+':'+pad(d.getMinutes()))+' · '+resumen(x),x})}}
+ for(const k of dias()){const x=parse(leer(k));if(x)o.push({t:'Al empezar el '+flong(k.slice(KD.length)).toLowerCase(),n:resumen(x),x})}return o}
+/* ---------- pitidos ---------- */
+let AC=null,pitoT=null,pitoN=0,cola=[];
+const KAV=KEY+'-avisados';
+function audio(){try{AC=AC||new (window.AudioContext||window.webkitAudioContext)();if(AC.state==='suspended')AC.resume()}catch(e){}}
+function pito(){audio();try{const t=AC.currentTime+.03;for(let i=0;i<3;i++){const o=AC.createOscillator(),g=AC.createGain(),a=t+i*.32;o.type='square';o.frequency.value=1050;g.gain.setValueAtTime(.0001,a);g.gain.exponentialRampToValueAtTime(.35,a+.02);g.gain.setValueAtTime(.35,a+.16);g.gain.exponentialRampToValueAtTime(.0001,a+.21);o.connect(g).connect(AC.destination);o.start(a);o.stop(a+.23)}}catch(e){}try{navigator.vibrate&&navigator.vibrate([200,120,200,120,200])}catch(e){}}
+function callar(){clearInterval(pitoT);pitoT=null;cola=[];$('#aviso').className=''}
+function sonar(items){cola.push(...items);const el=$('#aviso');el.innerHTML=`<p class="cap" style="color:#C2410C;margin-bottom:4px">Es la hora</p>${cola.map(x=>`<div style="padding:6px 0"><b style="font-size:17px">${esc(x.t)}</b><br><small class="sub">${esc(x.s)}</small></div>`).join('')}<button class="btn pri w" style="--c:#EA580C;margin-top:8px" data-act="callar">Entendido</button>`;el.className='on';
+ clearInterval(pitoT);pitoN=0;pito();pitoT=setInterval(()=>{if(++pitoN>=12){clearInterval(pitoT);pitoT=null}else pito()},5000)}
+/* lo que toca: hasta 30 min de atraso, por si la app estaba cerrada */
+function tocan(ahora){const out=[],t=ymd(ahora),ms=(d,h)=>{const x=pd(d),[a,b]=h.split(':').map(Number);x.setHours(a,b);return x.getTime()},ya=q=>{const f=ahora.getTime()-q;return f>=0&&f<18e5};
+ if(S.prefs.nHab!==false)for(const h of S.habitos){if(!h.aviso||!sched(h,t)||mark(h,t))continue;const q=ms(t,h.hora);if(ya(q))out.push({k:'h'+h.id+t+h.hora,t:h.nombre,s:'Hábito · '+h12(h.hora)})}
+ if(S.prefs.nAg!==false)for(const d of [t,addD(t,1)])for(const a of ofDay(d)){if(a.aviso==='no'||done(a,d))continue;const q=ms(d,a.hora||'08:00'),s=rel(d)+' · '+h12(a.hora);
+  if(ya(q))out.push({k:'a'+a.id+d+a.hora,t:a.titulo,s});else if(a.hora&&ya(q-a.aviso*6e4)&&q>ahora.getTime())out.push({k:'p'+a.id+d+a.hora+a.aviso,t:a.titulo,s:s+' · '+AV[a.aviso]})}
+ return out}
+function revisar(){if(S.ejemplo)return;let v;try{v=JSON.parse(leer(KAV))||{}}catch(e){v={}}const n=tocan(new Date()).filter(x=>!v[x.k]);if(!n.length)return;
+ const lim=Date.now()-3*864e5;for(const k in v)if(v[k]<lim)delete v[k];n.forEach(x=>v[x.k]=Date.now());try{localStorage.setItem(KAV,JSON.stringify(v))}catch(e){}sonar(n)}
 /* ---------- acciones ---------- */
 const def0=()=>({id:'',tipo:'gasto',monto:'',moneda:'USD',tasa:S.tasa,cat:'',nombre:'',cuenta:(S.cuentas[0]||{}).id,destino:'',fecha:today(),frec:'una',dia:'',regHoy:'si',vtasa:''});
 const A={
@@ -657,14 +713,16 @@ const A={
  editObj:v=>{const o=S.objetivos.find(x=>x.id===v);openForm('obj',{...o,unidadTxt:['$','veces','libros','kg'].includes(o.unidad)?'':o.unidad})},
  objAv:v=>{const o=S.objetivos.find(x=>x.id===v);openForm('av',{oid:v,nombre:o.nombre,txt:objFmt(o,o.actual)+' de '+objFmt(o,o.meta),v:''})},
  copia:()=>{openForm('copia',{txt:JSON.stringify(S)});S.ultimaCopia=today();save()},restaurar:()=>openForm('restaurar',{txt:''}),
+ recuperar:()=>openForm('recuperar',{}),callar,probarPito:()=>sonar([{t:'Así suena tu aviso',s:'Prueba de sonido'}]),
+ recuperaUna:v=>{const c=copias()[+v];if(!c)return;openForm('confirm',{text:`Vuelves a: ${c.t.toLowerCase()} (${c.n}).`,label:'Recuperar',run:()=>{copiaAntes('recuperar otra copia');S=Object.assign(base(),c.x)}})},
  copiarTxt:()=>{const t=$('#sheet textarea');t.select();let ok=false;try{ok=document.execCommand('copy')}catch(e){}
   if(navigator.clipboard)navigator.clipboard.writeText(t.value).then(()=>toast('Copiado. Pégalo en WhatsApp (a ti mismo), Notas o un correo')).catch(()=>{if(!ok)toast('Mantén pulsado el texto → Seleccionar todo → Copiar')});else toast(ok?'Copiado. Pégalo en WhatsApp, Notas o un correo':'Mantén pulsado el texto → Seleccionar todo → Copiar')},
  bajarArch:()=>bajarCopia(),elegirArch:()=>subirCopia(),
  export:v=>toast(`El ${v} se genera en la app instalada en tu teléfono`),
  perfil:()=>openForm('perfil',{nombre:S.nombre,meta:S.meta}),
- limpiar:()=>openForm('confirm',{text:'Se borran los datos de ejemplo y empiezas con la app vacía, lista para tus datos reales.',label:'Empezar en limpio',run:()=>{const n=S.nombre,t=S.tasa;S=base();S.nombre=n;S.tasa=t;UI.finTab='mov';UI.habTab='hoy'}}),
- ejemplo:()=>openForm('confirm',{text:'Se reemplaza todo lo que tienes por datos de ejemplo.',label:'Cargar ejemplo',run:()=>{S=sample()}}),
- borrar:()=>openForm('confirm',{text:'Se borra todo: movimientos, cuentas, agenda, hábitos y objetivos. No se puede deshacer.',label:'Borrar todo',run:()=>{S=base();S.cuentas=[]}}),
+ limpiar:()=>openForm('confirm',{text:'Se quitan solo los datos de ejemplo. Lo que tú hayas anotado se queda.',label:'Quitar el ejemplo',run:()=>{copiaAntes('quitar los datos de ejemplo');S=sinEjemplo(S);UI.finTab='mov';UI.habTab='hoy'}}),
+ ejemplo:()=>openForm('confirm',{text:'Se reemplaza todo lo que tienes por datos de ejemplo. Tus datos quedan en Ajustes → Recuperar datos anteriores.',label:'Cargar ejemplo',run:()=>{copiaAntes('cargar el ejemplo');S=sample();S.ejemploPedido=true}}),
+ borrar:()=>openForm('confirm',{text:'Se borra todo: movimientos, cuentas, agenda, hábitos y objetivos. Queda una copia en Ajustes → Recuperar datos anteriores.',label:'Borrar todo',run:()=>{copiaAntes('borrar todo');S=base();S.cuentas=[]}}),
  undo:()=>{if(undoFn){undoFn();undoFn=null;$('#toast').className='';render(true);toast('Deshecho')}},
  fclose:closeForm,
  fset:(v,el)=>{const k=el.dataset.k,d=F.d;
@@ -687,12 +745,18 @@ const A={
    if(msg&&msg!=='keep')toast(msg)}catch(e){if(typeof e!=='string')console.error(e);F.err=typeof e==='string'?e:'Revisa los datos.';drawForm();const er=$('#sb .err');if(er){er.scrollIntoView({block:'center',behavior:'smooth'});er.animate([{transform:'translateX(0)'},{transform:'translateX(-6px)'},{transform:'translateX(6px)'},{transform:'translateX(0)'}],{duration:280})}}},
  fdel:()=>{const r=FD[F.kind].del(F.d);if(r==='keep'){return}closeForm();render(true)}
 };
+const alDia=()=>{if(sincroniza()&&!F)render(true);revisar()};
+for(const ev of ['pointerup','click','keydown'])document.addEventListener(ev,audio,true);
+setInterval(revisar,10000);setTimeout(revisar,1500);
+addEventListener('storage',e=>{if(!e.key||e.key===KEY)alDia()});addEventListener('focus',alDia);addEventListener('pageshow',alDia);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)alDia()});
+for(const ev of ['click','change','keydown'])document.addEventListener(ev,()=>sincroniza(),true);
 document.addEventListener('click',e=>{const el=e.target.closest('[data-act]');if(!el||el.disabled)return;const fn=A[el.dataset.act];if(fn){e.preventDefault();fn(el.dataset.v,el)}});
 document.addEventListener('input',e=>{const el=e.target;if(F&&el.dataset&&el.dataset.k&&el.closest('#sheet')){F.d[el.dataset.k]=el.value;if(F.kind==='mov'){const c=$('#conv');if(c)c.textContent=convTxt(F.d)}if(F.kind==='pos'&&F.d.q){F.d.q='';$$('#sheet .chip.on').forEach(c=>c.classList.remove('on'))}}});
 document.addEventListener('change',e=>{const el=e.target;if(el.dataset&&el.dataset.pref){S.prefs[el.dataset.pref]=el.checked;save();toast(el.checked?'Activado':'Desactivado')}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&F)closeForm();if(e.key==='Enter'&&F&&e.target.matches('input.in')&&e.target.type!=='date'&&e.target.type!=='time'){e.preventDefault();A.fsave()}});
 $('#veil').addEventListener('click',closeForm);
-S.fijos.forEach(f=>syncFijo(f.id));
+S.fijos.forEach(f=>{if(!f.ultimo)syncFijo(f.id)});
 lastJ=sinG();
 render();
 initNube();
